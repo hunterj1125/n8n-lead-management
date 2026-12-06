@@ -1,0 +1,350 @@
+{
+  "name": "Lead Management",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-management",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "4c3f4a44-10dd-4f11-b69f-b466c34b19af",
+      "name": "Lead webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 260],
+      "webhookId": "9e951b65-02af-4b99-9889-60c48bf087ad"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "function validateLead(lead) {\n  const problems = [];\n  const value = lead !== null && typeof lead === 'object' && !Array.isArray(lead) ? lead : {};\n\n  if (typeof value.name !== 'string' || value.name.trim().length === 0) {\n    problems.push('Name is required.');\n  }\n\n  if (typeof value.email !== 'string' || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(value.email)) {\n    problems.push('Email must be a valid email address.');\n  }\n\n  if (typeof value.message !== 'string' || value.message.trim().length < 10) {\n    problems.push('Message must be at least 10 characters long.');\n  }\n\n  return { valid: problems.length === 0, problems };\n}\n\nconst incoming = $input.first()?.json ?? {};\nconst lead = Object.prototype.hasOwnProperty.call(incoming, 'body') ? incoming.body : incoming;\nconst leadFields = lead !== null && typeof lead === 'object' && !Array.isArray(lead) ? lead : {};\nconst result = validateLead(lead);\nreturn [{ json: { ...leadFields, valid: result.valid, problems: result.problems } }];"
+      },
+      "id": "8829ef61-27f0-477f-b583-a723eec4f38b",
+      "name": "Validate lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 260]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ec07ee4d-c40c-41b6-a699-24776466dd7a",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4d32577c-6e9a-41eb-a93b-a2f0d7bda676",
+      "name": "Valid lead?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [680, 260]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const lead = { ...$input.first().json };\ndelete lead.valid;\ndelete lead.problems;\n\nfunction scoreLead(value) {\n  const lead = value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {};\n  let score = 0;\n\n  if (typeof lead.email === 'string' && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(lead.email)) {\n    score += 40;\n  }\n\n  if (typeof lead.phone === 'string' && (lead.phone.match(/\\d/g) || []).length >= 7) {\n    score += 20;\n  }\n\n  if (typeof lead.service === 'string') {\n    const service = lead.service.trim().toLowerCase();\n    if (service.length > 0 && !['other', 'general', 'not sure'].includes(service)) {\n      score += 30;\n    }\n  }\n\n  if (typeof lead.message === 'string' && lead.message.trim().length >= 50) {\n    score += 10;\n  }\n\n  return { score, urgent: score >= 70 };\n}\n\nreturn [{ json: { ...lead, ...scoreLead(lead) } }];"
+      },
+      "id": "a69548bb-8487-4574-bb88-6c77e9dfbc94",
+      "name": "Score lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 160]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "960240b8-4451-47d1-82fb-87dc7b9677cc",
+              "leftValue": "={{ $json.urgent }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "24d7cee1-cf54-4b4f-9313-3630ac6be89b",
+      "name": "Urgent lead?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1120, 160]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const records = $input.all();\nreturn await Promise.all(records.map(async (item) => {\n  const line = `${JSON.stringify(item.json)}\\n`;\n  const data = await this.helpers.prepareBinaryData(Buffer.from(line), 'lead.jsonl', 'application/json');\n  return { json: item.json, binary: { data } };\n}));"
+      },
+      "id": "283ddfe2-07eb-4bc4-9a58-e9bfa584df77",
+      "name": "Prepare invalid JSONL",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 360]
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "/home/node/data/invalid-leads.jsonl",
+        "dataPropertyName": "data",
+        "options": {
+          "append": true
+        }
+      },
+      "id": "38ca85de-b60f-49a1-bfd1-1b4e56e6d9fd",
+      "name": "Append invalid lead",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [1120, 360]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const records = $input.all();\nreturn await Promise.all(records.map(async (item) => {\n  const line = `${JSON.stringify(item.json)}\\n`;\n  const data = await this.helpers.prepareBinaryData(Buffer.from(line), 'lead.jsonl', 'application/json');\n  return { json: item.json, binary: { data } };\n}));"
+      },
+      "id": "d8e8672a-2191-42b9-a8f2-63834fbd8434",
+      "name": "Prepare urgent JSONL",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1340, 80]
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "/home/node/data/urgent-leads.jsonl",
+        "dataPropertyName": "data",
+        "options": {
+          "append": true
+        }
+      },
+      "id": "d4c46357-0733-478e-a581-013b0f133f0b",
+      "name": "Append urgent lead",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [1560, 80]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const records = $input.all();\nreturn await Promise.all(records.map(async (item) => {\n  const line = `${JSON.stringify(item.json)}\\n`;\n  const data = await this.helpers.prepareBinaryData(Buffer.from(line), 'lead.jsonl', 'application/json');\n  return { json: item.json, binary: { data } };\n}));"
+      },
+      "id": "c0cb2c9c-cd78-4b47-8901-416859d22e57",
+      "name": "Prepare standard JSONL",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1340, 240]
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "/home/node/data/standard-leads.jsonl",
+        "dataPropertyName": "data",
+        "options": {
+          "append": true
+        }
+      },
+      "id": "c7e75a0b-f0d7-4767-bc6a-9fd40236a912",
+      "name": "Append standard lead",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [1560, 240]
+    },
+    {
+      "parameters": {},
+      "id": "51674aef-a020-4d40-890e-452cc3533af6",
+      "name": "Execution error trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [240, 560]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const event = $input.first()?.json ?? {};\nconst execution = event.execution ?? {};\nconst errorValue = execution.error ?? event.error ?? {};\nconst record = {\n  timestamp: new Date().toISOString(),\n  node: execution.lastNodeExecuted ?? errorValue.node?.name ?? 'unknown',\n  error: typeof errorValue === 'string' ? errorValue : errorValue.message ?? 'Execution failed'\n};\nconst data = await this.helpers.prepareBinaryData(Buffer.from(`${JSON.stringify(record)}\\n`), 'error.jsonl', 'application/json');\nreturn [{ json: record, binary: { data } }];"
+      },
+      "id": "b1737f2a-bdb6-4770-acf7-bbd5a30ddc2b",
+      "name": "Prepare error JSONL",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 560]
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "/home/node/data/errors.jsonl",
+        "dataPropertyName": "data",
+        "options": {
+          "append": true
+        }
+      },
+      "id": "165c1cb9-2cf3-4f39-a633-dd8d17a63bee",
+      "name": "Append execution error",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [680, 560]
+    }
+  ],
+  "connections": {
+    "Lead webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate lead": {
+      "main": [
+        [
+          {
+            "node": "Valid lead?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid lead?": {
+      "main": [
+        [
+          {
+            "node": "Score lead",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare invalid JSONL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score lead": {
+      "main": [
+        [
+          {
+            "node": "Urgent lead?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Urgent lead?": {
+      "main": [
+        [
+          {
+            "node": "Prepare urgent JSONL",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare standard JSONL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare invalid JSONL": {
+      "main": [
+        [
+          {
+            "node": "Append invalid lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare urgent JSONL": {
+      "main": [
+        [
+          {
+            "node": "Append urgent lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare standard JSONL": {
+      "main": [
+        [
+          {
+            "node": "Append standard lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execution error trigger": {
+      "main": [
+        [
+          {
+            "node": "Prepare error JSONL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare error JSONL": {
+      "main": [
+        [
+          {
+            "node": "Append execution error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "c46b884a-60d3-4b7f-b683-10a7b41f1722",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

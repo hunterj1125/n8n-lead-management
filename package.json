@@ -1,0 +1,9 @@
+{
+  "name": "n8n-lead-management",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A local-file n8n lead validation, scoring, and routing demo.",
+  "scripts": {
+    "test": "node --test"
+  }
+}
